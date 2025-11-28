@@ -116,20 +116,19 @@
             colorBrassGold: 0xE6C200, // 高亮的黄铜金
             colorWarmLight: 0xFFAA00, // 温暖的琥珀光
             
-            // 【已修复】这里使用了你截图中显示的真实文件名
-            // 只要你没改过文件名，这次一定能加载！
+            // 【已修复】后缀全部改为 .jpg (小写)
             photos: [
-                'IMG_3324.JPG', 
-                'IMG_4060.JPG', 
-                'IMG_4104.JPG', 
-                'IMG_4120.JPG',
-                'IMG_4162.JPG', 
-                'IMG_4221.JPG', 
-                'IMG_4327.JPG', 
-                'IMG_4715.JPG',
-                'IMG_4744.JPG', 
-                'IMG_4772.JPG', 
-                'IMG_4870.JPG'
+                'IMG_3324.jpg', 
+                'IMG_4060.jpg', 
+                'IMG_4104.jpg', 
+                'IMG_4120.jpg',
+                'IMG_4162.jpg', 
+                'IMG_4221.jpg', 
+                'IMG_4327.jpg', 
+                'IMG_4715.jpg',
+                'IMG_4744.jpg', 
+                'IMG_4772.jpg', 
+                'IMG_4870.jpg'
             ]
         };
 
@@ -151,7 +150,7 @@
             setTimeout(() => {
                 const loadingScreen = document.getElementById('loading-screen');
                 if(window.location.protocol === 'file:') {
-                     document.getElementById('cors-msg').innerText = "提示: 本地预览无法读取图片。请上传至Netlify查看完整效果。";
+                     document.getElementById('cors-msg').innerText = "提示: 本地预览无法读取图片。请上传至GitHub查看完整效果。";
                      setTimeout(() => { loadingScreen.style.opacity = 0; setTimeout(() => loadingScreen.style.display = 'none', 1000); }, 2500);
                 } else {
                      loadingScreen.style.opacity = 0;
@@ -338,7 +337,7 @@
             }
         }
 
-        // --- 拍立得系统 (使用你截图里的原始文件名) ---
+        // --- 拍立得系统 (使用固定尺寸确保不消失) ---
         function createPhotoGalleryFixed() {
             photoGroup = new THREE.Group();
             scene.add(photoGroup);
