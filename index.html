@@ -39,14 +39,17 @@
             text-align: center;
         }
 
+        .btn-group {
+            display: flex; gap: 20px; pointer-events: auto; margin-bottom: 50px;
+        }
+
         .toggle-btn {
-            pointer-events: auto;
             background: rgba(4, 74, 39, 0.9);
             border: 1px solid var(--primary-gold);
             color: var(--primary-gold);
-            padding: 18px 50px;
+            padding: 15px 30px;
             font-family: 'Cinzel', serif;
-            font-size: 14px; letter-spacing: 3px;
+            font-size: 12px; letter-spacing: 2px;
             text-transform: uppercase; cursor: pointer;
             transition: all 0.4s ease;
             box-shadow: 0 0 20px rgba(212, 175, 55, 0.2);
@@ -67,7 +70,28 @@
             letter-spacing: 2px; font-size: 14px;
             transition: opacity 1s ease;
         }
+
+        /* 摄像头预览窗口 */
+        #webcam-preview {
+            position: absolute; bottom: 20px; right: 20px;
+            width: 160px; height: 120px;
+            border: 2px solid var(--primary-gold);
+            border-radius: 8px;
+            background: #000;
+            z-index: 30;
+            display: none; /* 默认隐藏，开启后显示 */
+            overflow: hidden;
+            transform: scaleX(-1); /* 镜像翻转 */
+            opacity: 0.8;
+        }
         
+        #webcam-status {
+            position: absolute; bottom: 150px; right: 20px;
+            color: var(--primary-gold); font-size: 10px; font-family: sans-serif;
+            text-align: right; pointer-events: none; z-index: 30;
+            text-shadow: 0 0 5px #000;
+        }
+
         .cors-hint {
             margin-top: 15px; font-family: sans-serif; font-size: 11px; color: #888; text-align: center; max-width: 80%;
         }
@@ -79,9 +103,16 @@
         <div class="cors-hint" id="cors-msg"></div>
     </div>
     
+    <div id="webcam-preview">
+        <video id="webcam" style="width:100%; height:100%; object-fit: cover;" autoplay playsinline></video>
+    </div>
+    <div id="webcam-status"></div>
+
     <div id="ui-container">
         <h1 class="title-text">A Gift For Parker</h1>
-        <div style="margin-bottom: 50px;">
+        
+        <div class="btn-group">
+            <button id="camera-btn" class="toggle-btn">Enable Gesture Control</button>
             <button id="main-toggle-btn" class="toggle-btn">Assemble Tree</button>
         </div>
     </div>
@@ -94,6 +125,8 @@
             }
         }
     </script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/vision_bundle.js" crossorigin="anonymous"></script>
 
     <script type="module">
         import * as THREE from 'three';
@@ -111,31 +144,21 @@
             radius: 8.0,          
             height: 19,           
             
-            // 高奢配色
-            colorEmerald:   0x005930, // 经典的深祖母绿
-            colorBrassGold: 0xE6C200, // 高亮的黄铜金
-            colorWarmLight: 0xFFAA00, // 温暖的琥珀光
+            colorEmerald:   0x005930, 
+            colorBrassGold: 0xE6C200, 
+            colorWarmLight: 0xFFAA00, 
             
-            // 【已修复】后缀全部改为 .jpg (小写)
             photos: [
-                'IMG_3324.jpg', 
-                'IMG_4060.jpg', 
-                'IMG_4104.jpg', 
-                'IMG_4120.jpg',
-                'IMG_4162.jpg', 
-                'IMG_4221.jpg', 
-                'IMG_4327.jpg', 
-                'IMG_4715.jpg',
-                'IMG_4744.jpg', 
-                'IMG_4772.jpg', 
-                'IMG_4870.jpg'
+                'IMG_3324.jpg', 'IMG_4060.jpg', 'IMG_4104.jpg', 'IMG_4120.jpg',
+                'IMG_4162.jpg', 'IMG_4221.jpg', 'IMG_4327.jpg', 'IMG_4715.jpg',
+                'IMG_4744.jpg', 'IMG_4772.jpg', 'IMG_4870.jpg'
             ]
         };
 
         let scene, camera, renderer, composer, controls;
         let crystalMesh = { emerald: null, gold: null }; 
         let lightBallMesh, photoGroup, topStar;
-        let isTree = false;
+        let isTree = false; // 核心状态变量
         let progress = 0;
         const dummy = new THREE.Object3D();
         const clock = new THREE.Clock();
@@ -143,14 +166,22 @@
         const crystalsData = []; 
         const lightBallsData = [];
 
+        // 手势控制相关变量
+        let handLandmarker = null;
+        let webcamRunning = false;
+        let lastVideoTime = -1;
+        const video = document.getElementById('webcam');
+        const statusDiv = document.getElementById('webcam-status');
+
         init();
         animate();
 
         function init() {
+            // Loading Screen Logic
             setTimeout(() => {
                 const loadingScreen = document.getElementById('loading-screen');
                 if(window.location.protocol === 'file:') {
-                     document.getElementById('cors-msg').innerText = "提示: 本地预览无法读取图片。请上传至GitHub查看完整效果。";
+                     document.getElementById('cors-msg').innerText = "提示: 本地预览限制较多，请上传GitHub体验完整功能。";
                      setTimeout(() => { loadingScreen.style.opacity = 0; setTimeout(() => loadingScreen.style.display = 'none', 1000); }, 2500);
                 } else {
                      loadingScreen.style.opacity = 0;
@@ -158,15 +189,13 @@
                 }
             }, 1000);
 
-            // 1. 场景
+            // 1. Scene Setup
             scene = new THREE.Scene();
             scene.fog = new THREE.FogExp2(0x020202, 0.008); 
 
-            // 2. 相机
             camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
             camera.position.set(0, 6, 40);
 
-            // 3. 渲染器 (电影级画质)
             renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
             renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -176,86 +205,171 @@
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
             document.body.appendChild(renderer.domElement);
 
-            // 4. 灯光 (明亮大气的展厅光)
             setupLighting();
 
-            // 5. 创建物体
-            createMixedCrystals(); // 多面体晶体
+            // 2. Objects
+            createMixedCrystals(); 
             createWarmLights();    
-            createPhotoGalleryFixed(); // 相框
+            createPhotoGalleryFixed(); // 已优化照片朝向
             createTopStar();       
 
-            // 6. 后期处理
+            // 3. Post-processing
             const renderScene = new RenderPass(scene, camera);
             const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.7, 0.4, 0.9);
             composer = new EffectComposer(renderer);
             composer.addPass(renderScene);
             composer.addPass(bloomPass);
 
-            // 7. 控制器
+            // 4. Controls
             controls = new OrbitControls(camera, renderer.domElement);
             controls.enableDamping = true;
             controls.autoRotate = true;
             controls.autoRotateSpeed = 0.6;
             controls.maxPolarAngle = Math.PI / 1.7;
 
-            document.getElementById('main-toggle-btn').addEventListener('click', (e) => {
-                isTree = !isTree;
-                e.target.innerText = isTree ? "Disperse" : "Assemble Tree";
-            });
+            // 5. UI Events
+            document.getElementById('main-toggle-btn').addEventListener('click', toggleTreeState);
+            document.getElementById('camera-btn').addEventListener('click', enableCam);
 
             window.addEventListener('resize', onResize);
         }
 
+        // 统一的状态切换函数
+        function toggleTreeState() {
+            isTree = !isTree;
+            updateBtnText();
+        }
+
+        function updateBtnText() {
+            const btn = document.getElementById('main-toggle-btn');
+            btn.innerText = isTree ? "Disperse" : "Assemble Tree";
+        }
+
+        // ==========================================
+        // [GESTURE CONTROL - MEDIAPIPE]
+        // ==========================================
+        async function enableCam() {
+            const btn = document.getElementById('camera-btn');
+            if(webcamRunning) return;
+
+            btn.innerText = "Loading AI...";
+            statusDiv.innerText = "Initializing Hand Tracking...";
+
+            try {
+                const vision = await FilesetResolver.forVisionTasks(
+                    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.0/wasm"
+                );
+                
+                handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                    baseOptions: {
+                        modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+                        delegate: "GPU"
+                    },
+                    runningMode: "VIDEO",
+                    numHands: 1
+                });
+
+                // 获取摄像头流
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = stream;
+                video.addEventListener("loadeddata", predictWebcam);
+                
+                webcamRunning = true;
+                btn.style.display = 'none'; // 隐藏按钮
+                document.getElementById('webcam-preview').style.display = 'block';
+                statusDiv.innerText = "🖐️ Open = Disperse | ✊ Fist = Assemble";
+            } catch(e) {
+                console.error(e);
+                alert("Camera access failed. Please allow camera permission or use HTTPS.");
+                btn.innerText = "Enable Gesture Control";
+            }
+        }
+
+        async function predictWebcam() {
+            if (lastVideoTime !== video.currentTime) {
+                lastVideoTime = video.currentTime;
+                const startTimeMs = performance.now();
+                
+                if (handLandmarker) {
+                    const result = handLandmarker.detectForVideo(video, startTimeMs);
+                    handleGesture(result);
+                }
+            }
+            if (webcamRunning) requestAnimationFrame(predictWebcam);
+        }
+
+        function handleGesture(result) {
+            if (!result.landmarks || result.landmarks.length === 0) return;
+
+            // 获取第一只手的关键点
+            const landmarks = result.landmarks[0];
+            
+            // 简单逻辑：计算指尖(8, 12, 16, 20)到手腕(0)的平均距离
+            // 如果距离很短，说明手指蜷缩（握拳）
+            // 坐标是归一化的 0-1
+            
+            const wrist = landmarks[0];
+            const tips = [8, 12, 16, 20]; // 食指、中指、无名指、小指尖
+            let avgDist = 0;
+
+            tips.forEach(idx => {
+                const dx = landmarks[idx].x - wrist.x;
+                const dy = landmarks[idx].y - wrist.y;
+                const dz = landmarks[idx].z - wrist.z; // mediapipe z is relative
+                avgDist += Math.sqrt(dx*dx + dy*dy); // 主要看平面投影距离
+            });
+            avgDist /= tips.length;
+
+            // 阈值测试 (根据经验，握拳时指尖离手腕大概在 0.15 - 0.25 左右，张开在 0.4+)
+            const FIST_THRESHOLD = 0.25; 
+
+            // 状态去抖动：如果检测到握拳，且当前不是树，则变树
+            if (avgDist < FIST_THRESHOLD) {
+                if (!isTree) {
+                    isTree = true;
+                    updateBtnText();
+                    statusDiv.innerText = "✊ Detected: Assembling!";
+                    statusDiv.style.color = "#00ff00";
+                }
+            } else if (avgDist > FIST_THRESHOLD + 0.1) {
+                // 必须张开得比较大才松开 (Hysteresis)
+                if (isTree) {
+                    isTree = false;
+                    updateBtnText();
+                    statusDiv.innerText = "🖐️ Detected: Dispersing...";
+                    statusDiv.style.color = "#D4AF37";
+                }
+            }
+        }
+
+        // ==========================================
+        // [3D SCENE HELPERS]
+        // ==========================================
+
         function setupLighting() {
-            // 环境光：保证基础亮度
             const ambient = new THREE.AmbientLight(0xffffff, 0.4); 
             scene.add(ambient);
-
-            // 主光：强力暖光
             const dirLight = new THREE.DirectionalLight(0xfffaed, 2.5);
             dirLight.position.set(20, 30, 20);
             dirLight.castShadow = true;
             dirLight.shadow.mapSize.width = 2048;
             dirLight.shadow.mapSize.height = 2048;
             scene.add(dirLight);
-
-            // 补光：侧面冷光，突出晶体切割面
             const fillLight = new THREE.DirectionalLight(0xddeeff, 1.2);
             fillLight.position.set(-20, 10, -20);
             scene.add(fillLight);
-            
-            // 底部光
             const bottomLight = new THREE.PointLight(0xffaa00, 50, 25);
             bottomLight.position.set(0, -10, 0);
             scene.add(bottomLight);
         }
 
-        // --- 晶体系统 (IcosahedronGeometry = 真·多面体) ---
         function createMixedCrystals() {
-            // 半径 1.0 = 直径 2.0，非常大的块状宝石
-            // detail = 0 意味着它是20面体，面很少，棱角分明
             const geometry = new THREE.IcosahedronGeometry(1.0, 0);
-            
-            // 祖母绿：深邃、玻璃感
             const emeraldMat = new THREE.MeshPhysicalMaterial({
-                color: CONFIG.colorEmerald,
-                metalness: 0.1,    
-                roughness: 0.1,    
-                transmission: 0.3, // 透光
-                thickness: 2.0,
-                clearcoat: 1.0,
-                envMapIntensity: 2.5, 
-                flatShading: true  // 关键：开启平面着色，让每一个面独立反光，看起来像钻石切割
+                color: CONFIG.colorEmerald, metalness: 0.1, roughness: 0.1, transmission: 0.3, thickness: 2.0, clearcoat: 1.0, envMapIntensity: 2.5, flatShading: true
             });
-
-            // 黄铜金：金属感
             const brassGoldMat = new THREE.MeshStandardMaterial({
-                color: CONFIG.colorBrassGold,
-                metalness: 0.8,
-                roughness: 0.25,    
-                envMapIntensity: 2.5,
-                flatShading: true  // 同样开启平面着色
+                color: CONFIG.colorBrassGold, metalness: 0.8, roughness: 0.25, envMapIntensity: 2.5, flatShading: true
             });
 
             const emeraldCount = Math.floor(CONFIG.crystalCount * 0.6); 
@@ -270,22 +384,17 @@
             scene.add(goldMesh);
 
             crystalMesh = { emerald: emeraldMesh, gold: goldMesh };
-
             let emeraldIdx = 0, goldIdx = 0;
 
             for (let i = 0; i < CONFIG.crystalCount; i++) {
                 let type = 'gold';
-                if (emeraldIdx < emeraldCount && (Math.random() < 0.6 || goldIdx >= goldCount)) {
-                    type = 'emerald';
-                }
+                if (emeraldIdx < emeraldCount && (Math.random() < 0.6 || goldIdx >= goldCount)) type = 'emerald';
 
-                // 散落
                 const r = 35 * Math.cbrt(Math.random());
                 const theta = Math.random() * Math.PI * 2;
                 const phi = Math.acos(2 * Math.random() - 1);
                 const sPos = new THREE.Vector3(r*Math.sin(phi)*Math.cos(theta), r*Math.sin(phi)*Math.sin(theta), r*Math.cos(phi));
 
-                // 树形
                 const y = (i / CONFIG.crystalCount) * CONFIG.height - CONFIG.height / 2;
                 const p = (y + CONFIG.height / 2) / CONFIG.height;
                 const rTree = (1 - p) * CONFIG.radius; 
@@ -299,25 +408,17 @@
 
                 const rotSpeed = new THREE.Vector3(Math.random(), Math.random(), Math.random()).multiplyScalar(0.02);
                 const currRot = new THREE.Euler(Math.random()*Math.PI, Math.random()*Math.PI, Math.random()*Math.PI);
-                
-                // 尺寸随机：大块头
                 const randomScale = 1.0 + Math.random() * 0.8; 
-
                 const idx = type === 'emerald' ? emeraldIdx++ : goldIdx++;
                 crystalsData.push({ sPos, tPos, rotSpeed, currRot, type, idx, randomScale });
             }
         }
 
-        // --- 灯光球系统 ---
         function createWarmLights() {
             const geometry = new THREE.SphereGeometry(0.7, 16, 16);
             const material = new THREE.MeshStandardMaterial({
-                color: CONFIG.colorWarmLight,
-                emissive: CONFIG.colorWarmLight,
-                emissiveIntensity: 3.0, 
-                roughness: 0.4
+                color: CONFIG.colorWarmLight, emissive: CONFIG.colorWarmLight, emissiveIntensity: 3.0, roughness: 0.4
             });
-
             lightBallMesh = new THREE.InstancedMesh(geometry, material, CONFIG.lightBallCount);
             scene.add(lightBallMesh);
 
@@ -332,38 +433,29 @@
                 const rTree = (1 - p) * (CONFIG.radius * 0.85); 
                 const angle = Math.random() * Math.PI * 2;
                 const tPos = new THREE.Vector3(rTree * Math.cos(angle), y, rTree * Math.sin(angle));
-                
                 lightBallsData.push({ sPos, tPos });
             }
         }
 
-        // --- 拍立得系统 (使用固定尺寸确保不消失) ---
+        // --- 核心修改：照片墙优化 ---
         function createPhotoGalleryFixed() {
             photoGroup = new THREE.Group();
             scene.add(photoGroup);
             
             const textureLoader = new THREE.TextureLoader();
-            const polaroidMat = new THREE.MeshStandardMaterial({ 
-                color: 0xfffaf0, roughness: 0.9, metalness: 0.0 
-            });
-            // 默认底片颜色：深灰色（如果加载失败显示这个）
+            const polaroidMat = new THREE.MeshStandardMaterial({ color: 0xfffaf0, roughness: 0.9, metalness: 0.0 });
             const defaultPhotoMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
 
             CONFIG.photos.forEach((filename, i) => {
                 const itemGroup = new THREE.Group();
                 photoGroup.add(itemGroup);
 
-                // 强制尺寸 4:5 比例
-                const photoW = 1.6;
-                const photoH = 2.0;
+                const photoW = 1.6; const photoH = 2.0;
                 const photoGeo = new THREE.PlaneGeometry(photoW, photoH);
-                
                 const photoMesh = new THREE.Mesh(photoGeo, defaultPhotoMat.clone());
                 photoMesh.position.z = 0.03;
 
-                // 边框
-                const frameW = photoW + 0.4;
-                const frameH = photoH + 1.2; // 底部留白多
+                const frameW = photoW + 0.4; const frameH = photoH + 1.2; 
                 const frameGeo = new THREE.BoxGeometry(frameW, frameH, 0.05);
                 const frameMesh = new THREE.Mesh(frameGeo, polaroidMat);
                 frameMesh.position.y = -0.35; 
@@ -371,30 +463,36 @@
                 itemGroup.add(frameMesh);
                 itemGroup.add(photoMesh);
 
-                // 尝试加载图片
                 textureLoader.load(filename, (texture) => {
                     texture.colorSpace = THREE.SRGBColorSpace;
-                    photoMesh.material.color.setHex(0xffffff); // 变白以显示贴图
+                    photoMesh.material.color.setHex(0xffffff); 
                     photoMesh.material.map = texture;
                     photoMesh.material.needsUpdate = true;
-                }, undefined, (err) => {
-                    // 如果文件名还是对不上，或者本地预览，就保持灰色
-                    console.log(`Waiting for upload or filename mismatch: ${filename}`);
                 });
 
-                // 动画数据
+                // --- 坐标计算 ---
                 const y = (Math.random() - 0.5) * CONFIG.height * 0.9;
                 const p = (y + CONFIG.height/2) / CONFIG.height;
-                const rTree = (1-p) * CONFIG.radius + 3.0; // 悬浮最外层
-                const angle = Math.random() * Math.PI * 2;
+                // 稍微加大半径，让照片悬浮在晶体外层
+                const rTree = (1-p) * CONFIG.radius + 3.5; 
+                
+                // 角度均匀分布一些，避免过于重叠，但加入随机扰动
+                const angle = (i / CONFIG.photos.length) * Math.PI * 2 + (Math.random() * 0.5);
                 
                 const tPos = new THREE.Vector3(rTree * Math.cos(angle), y, rTree * Math.sin(angle));
-                const limit = 20 * (Math.PI / 180); 
-                const tRot = new THREE.Euler(
-                    (Math.random() - 0.5) * 2 * limit, 
-                    angle + Math.PI/2, 
-                    (Math.random() - 0.5) * 2 * limit
-                );
+
+                // --- 核心修改：强制朝向计算 ---
+                // 创建一个虚拟 Object，放在目标位置
+                // 让它看向 "更远处的点" (tPos * 2)，这样它就会背对圆心 (0,0,0)
+                // 从而实现“正面朝外”
+                const tempLooker = new THREE.Object3D();
+                tempLooker.position.copy(tPos);
+                tempLooker.lookAt(tPos.x * 2, tPos.y, tPos.z * 2);
+                
+                // 获取计算好的四元数/欧拉角
+                const tRot = tempLooker.rotation.clone();
+                // 稍微加一点点随机倾斜，显得自然，不要像士兵一样整齐
+                tRot.z += (Math.random() - 0.5) * 0.2; 
 
                 const rChaos = 40 + Math.random() * 10;
                 const theta = Math.random() * Math.PI * 2;
@@ -408,22 +506,16 @@
             });
         }
 
-        // --- 顶部星星 ---
         function createTopStar() {
-            const geo = new THREE.IcosahedronGeometry(2.0, 0); // 也是多面体
+            const geo = new THREE.IcosahedronGeometry(2.0, 0); 
             const mat = new THREE.MeshStandardMaterial({
-                color: CONFIG.colorBrassGold, 
-                emissive: CONFIG.colorBrassGold, 
-                emissiveIntensity: 1.0,
-                metalness: 0.9, 
-                roughness: 0.2,
-                flatShading: true
+                color: CONFIG.colorBrassGold, emissive: CONFIG.colorBrassGold, emissiveIntensity: 1.0,
+                metalness: 0.9, roughness: 0.2, flatShading: true
             });
             topStar = new THREE.Mesh(geo, mat);
             topStar.position.set(0, CONFIG.height/2 + 3.0, 0);
             topStar.scale.set(0,0,0); 
             scene.add(topStar);
-            
             const light = new THREE.PointLight(CONFIG.colorBrassGold, 0, 50);
             light.position.copy(topStar.position);
             topStar.userData = { light: light };
@@ -443,17 +535,17 @@
             const time = clock.elapsedTime;
             
             const target = isTree ? 1.0 : 0.0;
-            progress += (target - progress) * dt * (isTree ? 0.8 : 1.2);
+            // 如果是用摄像头控制，过渡速度稍微快一点，反馈感更强
+            const speed = webcamRunning ? (isTree ? 1.5 : 1.8) : (isTree ? 0.8 : 1.2);
+            progress += (target - progress) * dt * speed;
             
             const t = progress < 0.5 ? 4*progress*progress*progress : 1-Math.pow(-2*progress+2, 3)/2;
 
-            // 1. 晶体
+            // 1. Crystals
             crystalsData.forEach((d) => {
                 const pos = new THREE.Vector3().lerpVectors(d.sPos, d.tPos, t);
                 if(progress < 0.9) pos.y += Math.sin(time + d.idx) * 0.1 * (1-t);
-
                 dummy.position.copy(pos);
-                
                 if(progress > 0.6) {
                     dummy.lookAt(pos.clone().multiplyScalar(2));
                     dummy.rotation.z += d.currRot.z; 
@@ -461,21 +553,16 @@
                     d.currRot.x += d.rotSpeed.x; d.currRot.y += d.rotSpeed.y;
                     dummy.rotation.copy(d.currRot);
                 }
-                
                 const baseS = (1.0 + t * 0.2) * d.randomScale;
                 dummy.scale.set(baseS, baseS, baseS);
                 dummy.updateMatrix();
-
-                if (d.type === 'emerald') {
-                    crystalMesh.emerald.setMatrixAt(d.idx, dummy.matrix);
-                } else {
-                    crystalMesh.gold.setMatrixAt(d.idx, dummy.matrix);
-                }
+                if (d.type === 'emerald') crystalMesh.emerald.setMatrixAt(d.idx, dummy.matrix);
+                else crystalMesh.gold.setMatrixAt(d.idx, dummy.matrix);
             });
             if(crystalMesh.emerald) crystalMesh.emerald.instanceMatrix.needsUpdate = true;
             if(crystalMesh.gold) crystalMesh.gold.instanceMatrix.needsUpdate = true;
 
-            // 2. 球灯
+            // 2. Light Balls
             lightBallsData.forEach((d, i) => {
                 const pos = new THREE.Vector3().lerpVectors(d.sPos, d.tPos, t);
                 dummy.position.copy(pos);
@@ -486,17 +573,20 @@
             });
             lightBallMesh.instanceMatrix.needsUpdate = true;
 
-            // 3. 照片
+            // 3. Photos (已优化动画逻辑)
             if (photoGroup) {
                 photoGroup.children.forEach(item => {
                     const d = item.userData;
                     item.position.lerpVectors(d.sPos, d.tPos, t);
                     
-                    if (progress > 0.8) {
-                        item.rotation.x = THREE.MathUtils.lerp(item.rotation.x, d.tRot.x, dt*3);
-                        item.rotation.y = THREE.MathUtils.lerp(item.rotation.y, d.tRot.y, dt*3);
-                        item.rotation.z = THREE.MathUtils.lerp(item.rotation.z, d.tRot.z, dt*3);
+                    if (progress > 0.6) {
+                        // 当聚集成树时，强制旋转到我们计算好的“朝外”角度 (d.tRot)
+                        // 使用 Quaternion 插值会更平滑，但 Euler 插值在这里足够了
+                        item.rotation.x = THREE.MathUtils.lerp(item.rotation.x, d.tRot.x, dt*4);
+                        item.rotation.y = THREE.MathUtils.lerp(item.rotation.y, d.tRot.y, dt*4);
+                        item.rotation.z = THREE.MathUtils.lerp(item.rotation.z, d.tRot.z, dt*4);
                     } else {
+                        // 散开时自由旋转
                         item.rotation.x += d.rotSpeed.x;
                         item.rotation.y += d.rotSpeed.y;
                     }
@@ -506,7 +596,7 @@
                 });
             }
 
-            // 4. 星星
+            // 4. Star
             if(topStar) {
                 const starScale = smoothstep(0.9, 1.0, progress);
                 topStar.scale.set(starScale, starScale, starScale);
